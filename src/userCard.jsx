@@ -1,46 +1,104 @@
-import axios from 'axios'
-import React from 'react'
-import base_url from './config'
-import { useDispatch } from 'react-redux'
-import { removefeed } from './feedSlice'
-import userImage from '../public/user2.jpeg'
+import axios from "axios";
+import React, { useState } from "react";
+import { useDispatch } from "react-redux";
+import { Link } from "react-router-dom";
+import base_url, { errorMessage } from "./config";
+import { removefeed } from "./feedSlice";
+import Avatar from "./Avatar";
+import { fullName } from "./constants";
+import { LinkList, MetaLine, SkillList } from "./ProfileDetails";
 
-const UserCard = ({data, flag}) => {
-  const dispatch = useDispatch()
-  const handleinterestRequest = async (status,userId)=>{
-    try{const res = await axios.post(base_url+"/request/send/" +status+"/"+userId ,{},{withCredentials:true})
-  dispatch(removefeed(userId))
-  }
-  catch(err){
- console.log(err.message)
-  }
-  }
-  const photoUrl = data?.photourl || userImage
-  const handleImageError = (e) => {
-    e.target.src = userImage;   
+/**
+ * A developer's card. In the feed it has Ignore / Interested (and Skip, if onSkip is given);
+ * with flag={true} it's a read-only preview (used on the Edit profile page).
+ */
+const UserCard = ({ data, flag, photoSrc, onSkip }) => {
+  const dispatch = useDispatch();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const sendRequest = async (status) => {
+    setBusy(true);
+    setError("");
+    try {
+      await axios.post(`${base_url}/request/send/${status}/${data._id}`, {});
+      dispatch(removefeed(data._id));
+    } catch (err) {
+      // Already handled earlier (e.g. from another tab): just move on.
+      if (err.response?.status === 409) dispatch(removefeed(data._id));
+      else setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
   };
-  return (
-   <div className="card bg-base-300 w-96 rounded-2xl shadow-sm mt-7">
-  <figure className='p-8'>
-    <img
-      src={photoUrl}
-          alt={`${data?.first_name || "User"} ${data?.last_name || ""}`}
-      alt="user" className='rounded-2xl' onError={handleImageError}/>
-  </figure>
-  <div className="card-body items-center justify-center">
-    <h2 className="card-title">{`${data?.first_name}  ${data?.last_name}` }</h2>
 
-    {data?.age &&<h2 className="card-title">{data?.age}</h2>}
-    {data?.gender &&<h2 className="card-title">{data?.gender}</h2>}
-    {data?.bio && <h2 className="card-title">{data?.bio}</h2>}
-    
-   {!flag && <div className="card-actions justify-center mt-2">
-        
-      <button className="btn btn-primary" onClick={()=>handleinterestRequest("ignored",data?._id)}>Ignore</button>
-       <button className="btn btn-secondary" onClick={()=>handleinterestRequest("interested",data?._id)}>Interested</button>
-    </div>}
-  </div>
-</div>
-  )
-}
-export default UserCard
+  return (
+    <article className="card bg-base-200 border border-base-300 w-full max-w-sm rounded-2xl shadow-sm">
+      <figure className="relative p-6 pb-0">
+        <Avatar
+          user={data}
+          src={photoSrc}
+          className="w-full aspect-square rounded-2xl"
+          textClass="text-7xl"
+        />
+        {data?.isDemo && (
+          <span className="badge badge-neutral badge-sm absolute top-8 left-8">Sample profile</span>
+        )}
+      </figure>
+      <div className="card-body items-center text-center gap-3">
+        <div>
+          <h2 className="card-title justify-center text-xl">{fullName(data)}</h2>
+          {data?.headline && <p className="text-primary font-medium mt-0.5">{data.headline}</p>}
+        </div>
+        <MetaLine user={data} />
+        {data?.bio && <p className="opacity-90">{data.bio}</p>}
+        <SkillList skills={data?.skills} />
+        <LinkList links={data?.links} />
+
+        {error && <p className="text-error text-sm">{error}</p>}
+
+        {!flag && (
+          <>
+            <div className="card-actions justify-center mt-1 w-full">
+              <button
+                className="btn btn-outline flex-1"
+                disabled={busy}
+                onClick={() => sendRequest("ignored")}
+              >
+                Ignore
+              </button>
+              <button
+                className="btn btn-primary flex-1"
+                disabled={busy}
+                onClick={() => sendRequest("interested")}
+              >
+                Interested
+              </button>
+            </div>
+            <div className="flex items-center gap-3 text-sm">
+              {onSkip && (
+                <>
+                  <button
+                    type="button"
+                    className="link link-hover opacity-75"
+                    disabled={busy}
+                    onClick={onSkip}
+                    title="Decide later: they move to the back of the queue"
+                  >
+                    Skip for now
+                  </button>
+                  <span className="opacity-40" aria-hidden="true">·</span>
+                </>
+              )}
+              <Link to={`/user/${data._id}`} className="link link-hover opacity-75">
+                View full profile
+              </Link>
+            </div>
+          </>
+        )}
+      </div>
+    </article>
+  );
+};
+
+export default UserCard;

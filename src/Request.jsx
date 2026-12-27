@@ -1,140 +1,161 @@
 import axios from "axios";
 import React, { useEffect, useState } from "react";
-import base_url from "./config";
 import { useDispatch, useSelector } from "react-redux";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import base_url, { errorMessage } from "./config";
 import { addRequests, removeRequest } from "./RequestSlice";
-import userImage from '../public/user2.jpeg'
+import { removeConnections } from "./connectionSlice";
+import PersonRow from "./PersonRow";
+import { refreshSummary } from "./useSummary";
+import { fullName } from "./constants";
+import { timeAgo } from "./time";
 
 const Request = () => {
-
-  const [loading, setLoading] = useState(true);
-
   const dispatch = useDispatch();
+  const received = useSelector((store) => store.request);
+  const [tab, setTab] = useState("received");
+  const [sent, setSent] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [busyId, setBusyId] = useState(null);
 
-  const requests = useSelector((store) => store.request);
-
-  const getRequest = async () => {
-
+  const load = async () => {
+    setError("");
+    setLoading(true);
     try {
-
-      if(requests && requests.length > 0){
-        setLoading(false);
-        return;
-      }
-
-      const data = await axios.get(
-        base_url + "/user/requests/recieved",
-        {
-          withCredentials: true,
-        }
-      );
-
-      dispatch(addRequests(data?.data));
-
+      const [r, s] = await Promise.all([
+        axios.get(base_url + "/user/requests/recieved"),
+        axios.get(base_url + "/user/requests/sent"),
+      ]);
+      dispatch(addRequests(r.data));
+      setSent(s.data);
     } catch (err) {
-
-      console.log(err.message);
-
+      setError(errorMessage(err, "Couldn't load your requests."));
     } finally {
-
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    getRequest();
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const requestHandler = async(status, _id) => {
-
+  const review = async (status, request) => {
+    setBusyId(request._id);
     try {
-
-      await axios.post(
-        base_url + "/request/review/" + status + "/" + _id,
-        {},
-        {
-          withCredentials: true
-        }
-      );
-
-      dispatch(removeRequest(_id));
-
-    } catch(err){
-
-      console.log(err.message)
+      await axios.post(`${base_url}/request/review/${status}/${request._id}`, {});
+      dispatch(removeRequest(request._id));
+      if (status === "accepted") {
+        dispatch(removeConnections()); // reload the connections list next time
+        toast.success(`You're now connected with ${fullName(request.fromuserId)}`);
+      }
+      refreshSummary();
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyId(null);
     }
-  }
-
-  const handleImageError = (e) => {
-    e.target.src = userImage;
   };
 
-  if (loading) {
-    return (
-      <h1 className='flex justify-center my-12'>
-        Loading requests....
-      </h1>
-    );
-  }
+  const withdraw = async (request) => {
+    setBusyId(request._id);
+    try {
+      await axios.delete(`${base_url}/request/${request._id}`);
+      setSent((list) => list.filter((r) => r._id !== request._id));
+      toast.success("Request withdrawn");
+    } catch (err) {
+      toast.error(errorMessage(err));
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  if (requests.length === 0) {
-    return (
-      <h1 className='flex justify-center my-12'>
-        No Request found
-      </h1>
-    );
-  }
+  const list = tab === "received" ? received : sent;
 
   return (
-    <div className="flex flex-col justify-center items-center mt-7 gap-7">
+    <div className="max-w-3xl mx-auto px-4 py-8">
+      <h1 className="text-2xl font-bold mb-4">Requests</h1>
 
-      {requests.map((item, index) => {
+      <div role="tablist" className="tabs tabs-box w-fit mb-6">
+        <button
+          role="tab"
+          aria-selected={tab === "received"}
+          className={`tab gap-2 ${tab === "received" ? "tab-active" : ""}`}
+          onClick={() => setTab("received")}
+        >
+          Received
+          {received.length > 0 && <span className="badge badge-secondary badge-sm">{received.length}</span>}
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "sent"}
+          className={`tab gap-2 ${tab === "sent" ? "tab-active" : ""}`}
+          onClick={() => setTab("sent")}
+        >
+          Sent
+          {sent.length > 0 && <span className="badge badge-ghost badge-sm">{sent.length}</span>}
+        </button>
+      </div>
 
-        return (
-          <div
-            key={index}
-            className="card bg-base-300 w-96 shadow-sm"
-          >
-
-            <figure className="p-8">
-              <img
-                src={item?.fromuserId?.photourl || userImage}
-                onError={handleImageError}
-                alt="user"
-                className="rounded-2xl"
-              />
-            </figure>
-
-            <div className="card-body items-center text-center">
-
-              <h2 className="card-title">
-                {`${item?.fromuserId?.first_name} ${item?.fromuserId?.last_name}`}
-              </h2>
-
-              <p>{item?.fromuserId?.bio}</p>
-
-              <div className="card-actions justify-center">
-
-                <button
-                  className="btn btn-primary"
-                  onClick={() => requestHandler("rejected", item._id)}
-                >
-                  Reject
-                </button>
-
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => requestHandler("accepted", item._id)}
-                >
-                  Accept
-                </button>
-
-              </div>
-            </div>
-
-          </div>
-        );
-      })}
+      {loading && list.length === 0 ? (
+        <div className="flex justify-center my-16">
+          <span className="loading loading-spinner loading-md" />
+        </div>
+      ) : error ? (
+        <div className="flex flex-col items-center gap-4 my-12 text-center">
+          <p className="text-error">{error}</p>
+          <button className="btn btn-neutral" onClick={load}>
+            Try again
+          </button>
+        </div>
+      ) : list.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 my-12 text-center">
+          <p className="text-lg font-medium">
+            {tab === "received" ? "No pending requests." : "No requests waiting for an answer."}
+          </p>
+          <Link to="/" className="btn btn-ghost">
+            Discover developers
+          </Link>
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {list.map((r) => {
+            const person = tab === "received" ? r.fromuserId : r.touserId;
+            return (
+              <PersonRow
+                key={r._id}
+                user={person}
+                subtitle={`${tab === "received" ? "Sent you a request" : "You sent a request"} ${timeAgo(r.createdAt)}`}
+              >
+                {tab === "received" ? (
+                  <>
+                    <button
+                      className="btn btn-outline btn-sm"
+                      disabled={busyId === r._id}
+                      onClick={() => review("rejected", r)}
+                    >
+                      Decline
+                    </button>
+                    <button
+                      className="btn btn-primary btn-sm"
+                      disabled={busyId === r._id}
+                      onClick={() => review("accepted", r)}
+                    >
+                      Accept
+                    </button>
+                  </>
+                ) : (
+                  <button className="btn btn-ghost btn-sm" disabled={busyId === r._id} onClick={() => withdraw(r)}>
+                    Withdraw
+                  </button>
+                )}
+              </PersonRow>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 };
